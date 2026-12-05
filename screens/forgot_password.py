@@ -39,7 +39,7 @@ def build(app):
     )
     app.sq_label.pack(fill="x", pady=(0, 9))
     app.forgot_ans_entry = add_field(app, body, "پاسخ پرسش امنیتی", "پاسخ ثبت‌شده را وارد کن", "⌑", pady=8)
-    app.forgot_new_pass_entry = add_field(app, body, "رمز عبور جدید", "حداقل ۴ نویسه", "✧", password=True, pady=4)
+    app.forgot_new_pass_entry = add_field(app, body, "رمز عبور جدید", "حداقل ۸ نویسه", "✧", password=True, pady=4)
     # با هر بار رهاکردن کلید، نوار قدرت رمز را تازه می‌کنیم.
     app.forgot_new_pass_entry.bind("<KeyRelease>", lambda _event: update_password_strength(app))
 
@@ -78,7 +78,7 @@ def update_password_strength(app):
     length = len(value(app.forgot_new_pass_entry))
     if length == 0:
         level, label, color = 0, "حداقل ۴ نویسه", app.COLORS["muted"]
-    elif length < 5:
+    elif length < 12:
         level, label, color = 1, "ضعیف", "#c94f5b"
     elif length < 8:
         level, label, color = 2, "متوسط", "#bd8741"
