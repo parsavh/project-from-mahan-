@@ -3,6 +3,7 @@
 import os
 import sqlite3
 import hashlib
+import hmac
 from contextlib import contextmanager
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "store.db")
@@ -75,7 +76,7 @@ def authenticate_user(username, password):
         user = conn.execute(
             "SELECT * FROM users WHERE username = ? LIMIT 1", (username,)
         ).fetchone()
-        if user and user["password_hash"] == hash_password(password):
+        if user and hmac.compare_digest(user["password_hash"], hash_password(password)):
             return dict(user)
     return None
 
@@ -146,7 +147,7 @@ def reset_user_password(username, security_answer, new_password):
             if not row:
                 return False, "اطلاعات بازیابی صحیح نیست."
             stored = (row["security_answer"] or "").strip().lower()
-            if not hashlib.compare_digest(stored, security_answer):
+            if not hmac.compare_digest(stored, security_answer):
                 return False, "اطلاعات بازیابی صحیح نیست."
             conn.execute(
                 "UPDATE users SET password_hash = ? WHERE username = ?",
