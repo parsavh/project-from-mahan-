@@ -77,10 +77,10 @@ def update_password_strength(app):
     """نوار قدرت رمز را هنگام تایپ به‌روز می‌کند."""
     length = len(value(app.forgot_new_pass_entry))
     if length == 0:
-        level, label, color = 0, "حداقل ۴ نویسه", app.COLORS["muted"]
+        level, label, color = 0, "حداقل ۸ نویسه", app.COLORS["muted"]
     elif length < 8:
         level, label, color = 1, "ضعیف", "#c94f5b"
-    elif length < 8:
+    elif length < 12:
         level, label, color = 2, "متوسط", "#bd8741"
     else:
         level, label, color = 3, "قوی", app.COLORS["success"]
