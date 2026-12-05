@@ -23,7 +23,7 @@ def build(app):
     status(app, body)
     app.reg_fn_entry = add_field(app, body, "نام و نام خانوادگی", "مثال: علیرضا رضایی", "◉", pady=6)
     app.reg_user_entry = add_field(app, body, "نام کاربری", "یک نام کاربری انتخاب کن", "⌑", pady=6)
-    app.reg_pass_entry = add_field(app, body, "رمز عبور", "حداقل ۴ نویسه", "✧", password=True, pady=6)
+    app.reg_pass_entry = add_field(app, body, "رمز عبور", "حداقل ۸ نویسه", "✧", password=True, pady=6)
 
     # پرسش امنیتی از فهرست انتخاب می‌شود تا گزینه‌ها یکسان باشند.
     question_group = tk.Frame(body, bg=app.COLORS["paper"])

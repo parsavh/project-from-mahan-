@@ -1,213 +1,357 @@
-"""توابع دیتابیس SQLite؛ صفحه‌های رابط فقط این توابع را صدا می‌زنند."""
+"""لایهٔ دسترسی SQLite؛ این ماژول هرگز جدول نمی‌سازد یا دادهٔ نمونه درج نمی‌کند."""
 
 import os
-import hashlib
 import sqlite3
+import hashlib
+import hmac
+from contextlib import contextmanager
 
-# این فایل کنار database.py ساخته می‌شود، نه در مسیر اجرای ترمینال.
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "store.db")
 
+
 def hash_password(password: str) -> str:
-    """رمز را به متن هش‌شده تبدیل می‌کند تا خود رمز در جدول ذخیره نشود."""
-    # برای یادگیری ساده نگه داشته شده؛ جزئیات محدودیتش در README آمده است.
+    """هش سازگار با نسخهٔ فعلی برای اعتبارسنجی حساب‌های موجود."""
     salt = "digi_luxury_salt_2026"
-    return hashlib.sha256((password + salt).encode('utf-8')).hexdigest()
+    return hashlib.sha256((password + salt).encode("utf-8")).hexdigest()
 
 
 def get_db():
-    """اتصال تازه به دیتابیس می‌دهد؛ هر تابع پس از کار باید آن را ببندد."""
-    conn = sqlite3.connect(DB_PATH)
-    # با این تنظیم، نتیجه را می‌توان با نام ستون خواند: row["username"]
+    """اتصال به فایل موجود؛ mode=rw مانع ساخت ناخواستهٔ فایل خالی می‌شود."""
+    if not os.path.isfile(DB_PATH):
+        raise FileNotFoundError(
+            f"فایل پایگاه داده پیدا نشد: {DB_PATH}. "
+            "فایل اصلی store.db را در پوشهٔ پروژه قرار بده."
+        )
+    uri = "file:" + DB_PATH.replace(os.sep, "/") + "?mode=rw"
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
-def init_db():
-    """جدول‌های لازم را بساز و اگر لازم بود حساب مدیر نمونه را اضافه کن."""
+@contextmanager
+def _connection():
+    """اتصال را حتی هنگام بروز خطا می‌بندد."""
     conn = get_db()
-    cursor = conn.cursor()
+    try:
+        yield conn
+    finally:
+        conn.close()
 
-    # cursor.execute دستور SQL را اجرا می‌کند. IF NOT EXISTS جلوی ساخت دوباره را می‌گیرد.
-    # جدول کاربران: اطلاعات ورود و پرسش امنیتی هر حساب.
-    # هر ستون یک ویژگی از حساب کاربر است؛ id را SQLite خودکار زیاد می‌کند.
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        full_name TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'user', -- 'admin' or 'user'
-        security_question TEXT NOT NULL,
-        security_answer TEXT NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
 
-    # جدول دسته‌ها، مثل پوشاک یا کالای دیجیتال.
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS categories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT UNIQUE NOT NULL,
-        description TEXT,
-        icon TEXT DEFAULT '🛍️',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-
-    # جدول کالاها؛ category_id مشخص می‌کند هر کالا در کدام دسته است.
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS products (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        category_id INTEGER NOT NULL,
-        unique_code TEXT UNIQUE NOT NULL,
-        name TEXT NOT NULL,
-        price INTEGER NOT NULL,
-        stock INTEGER DEFAULT 10,
-        description TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE CASCADE
-    )
-    """)
-
-    # جدول سفارش‌ها؛ user_id سفارش را به حساب خریدار وصل می‌کند.
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS orders (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        order_code TEXT UNIQUE NOT NULL,
-        total_price INTEGER NOT NULL,
-        status TEXT DEFAULT 'ثبت شده',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users (id)
-    )
-    """)
-
-    # هر سفارش چند ردیف کالا دارد؛ این جدول ردیف‌های فاکتور را نگه می‌دارد.
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS order_items (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        order_id INTEGER NOT NULL,
-        product_id INTEGER NOT NULL,
-        product_name TEXT NOT NULL,
-        quantity INTEGER NOT NULL,
-        unit_price INTEGER NOT NULL,
-        total_price INTEGER NOT NULL,
-        FOREIGN KEY (order_id) REFERENCES orders (id)
-    )
-    """)
-
-    # ابتدا می‌پرسیم مدیر نمونه وجود دارد یا نه تا هر بار یک مدیر جدید نسازیم.
-    cursor.execute("SELECT id FROM users WHERE username = 'admin'")
-    if not cursor.fetchone():
-        admin_pass_hash = hash_password("admin123")
-        cursor.execute("""
-        INSERT INTO users (username, password_hash, full_name, role, security_question, security_answer)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            "admin",
-            admin_pass_hash,
-            "مدیر کل سیستم",
-            "admin",
-            "نام سیستم فروشگاهی شما چیست؟",
-            "دیجی استایل"
-        ))
-        print("Default admin created: username='admin', password='admin123'")
-
-    conn.commit()  # تغییرهای ساخت جدول و مدیر را روی دیسک ذخیره می‌کند.
-    conn.close()   # اتصال دیتابیس را پس از پایان کار می‌بندد.
+def validate_database():
+    """فقط وجود فایل و جدول‌های موردنیاز ورود را بررسی می‌کند؛ تغییری نمی‌دهد."""
+    with _connection() as conn:
+        tables = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "users" not in tables:
+            raise RuntimeError(
+                "جدول users در store.db موجود نیست. "
+                "ساختار دیتابیس تغییر داده نشده است؛ فایل صحیح را بررسی کن."
+            )
+        columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(users)")
+        }
+        required = {
+            "id", "username", "password_hash", "full_name",
+            "role", "security_question", "security_answer",
+        }
+        missing = sorted(required - columns)
+        if missing:
+            raise RuntimeError(
+                "ستون‌های لازم در جدول users پیدا نشدند: " + ", ".join(missing)
+            )
 
 
 def authenticate_user(username, password):
-    """اگر نام کاربری و رمز درست باشند، اطلاعات حساب را برمی‌گرداند؛ وگرنه None."""
-    conn = get_db()
-    cursor = conn.cursor()
-    # علامت سؤال جای مقدار ورودی است؛ مقدار را داخل متن SQL نچسبان.
-    cursor.execute("SELECT * FROM users WHERE username = ?", (username.strip(),))
-    # fetchone یک ردیف می‌دهد؛ اگر نام پیدا نشود، نتیجه None است.
-    user = cursor.fetchone()
-    conn.close()
-    # هم نام کاربری و هم هش رمز باید با اطلاعات ذخیره‌شده برابر باشند.
-    if user and user["password_hash"] == hash_password(password):
-        # Row شبیه دیکشنری است؛ تبدیلش می‌کنیم تا لایهٔ رابط راحت استفاده کند.
-        return dict(user)
+    """حساب را با query پارامتری بررسی می‌کند."""
+    username = (username or "").strip()
+    if not username or not password:
+        return None
+    with _connection() as conn:
+        user = conn.execute(
+            "SELECT * FROM users WHERE username = ? LIMIT 1", (username,)
+        ).fetchone()
+        if user and hmac.compare_digest(user["password_hash"], hash_password(password)):
+            return dict(user)
     return None
 
 
 def register_user(username, password, full_name, security_question, security_answer):
-    """کاربر عادی را می‌سازد و (موفقیت، پیام برای نمایش) برمی‌گرداند."""
-    username = username.strip()
-    # بررسی سادهٔ ورودی‌ها پیش از بازکردن اتصال دیتابیس.
-    if not username or not password or not full_name:
-        return False, "لطفاً تمامی فیلدهای ستاره‌دار را تکمیل کنید."
-    
-    if len(password) < 4:
-        return False, "رمز عبور باید حداقل ۴ کاراکتر باشد."
+    """کاربر عادی را بدون تغییر ساختار جدول ثبت می‌کند."""
+    username = (username or "").strip()
+    full_name = (full_name or "").strip()
+    security_question = (security_question or "").strip()
+    security_answer = (security_answer or "").strip().lower()
 
-    conn = get_db()
-    cursor = conn.cursor()
-    # اگر درج اطلاعات به خطا بخورد، except اتصال را می‌بندد و پیام می‌دهد.
+    if not all((username, password, full_name, security_question, security_answer)):
+        return False, "لطفاً تمامی فیلدهای لازم را تکمیل کنید."
+    if len(password) < 8:
+        return False, "رمز عبور باید حداقل ۸ نویسه داشته باشد."
+    if len(username) > 64 or len(full_name) > 120:
+        return False, "طول نام کاربری یا نام کامل بیش از حد مجاز است."
+
     try:
-        # نام کاربری باید یکتا باشد؛ اگر پیدا شد، ادامهٔ ثبت‌نام را متوقف می‌کنیم.
-        cursor.execute("SELECT id FROM users WHERE username = ?", (username,))
-        if cursor.fetchone():
-            conn.close()
-            return False, "این نام کاربری قبلاً در سیستم ثبت شده است."
-
-        pwd_hash = hash_password(password)
-        # هر ? با یک مقدار از tuple پایین جایگزین می‌شود.
-        cursor.execute("""
-        INSERT INTO users (username, password_hash, full_name, role, security_question, security_answer)
-        VALUES (?, ?, ?, 'user', ?, ?)
-        """, (username, pwd_hash, full_name.strip(), security_question.strip(), security_answer.strip().lower()))
-        conn.commit()  # INSERT را ذخیره کن.
-        conn.close()   # کار تمام شد؛ اتصال را ببند.
-        return True, "حساب کاربری شما با موفقیت ایجاد گردید."
-    except Exception as e:
-        conn.close()  # حتی اگر ثبت‌نام خطا داد، اتصال را باز نگه ندار.
-        return False, f"خطا در ثبت‌نام: {str(e)}"
+        with _connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO users
+                    (username, password_hash, full_name, role, security_question, security_answer)
+                VALUES (?, ?, ?, 'user', ?, ?)
+                """,
+                (
+                    username, hash_password(password), full_name,
+                    security_question, security_answer,
+                ),
+            )
+            conn.commit()
+        return True, "حساب کاربری شما با موفقیت ایجاد شد."
+    except sqlite3.IntegrityError:
+        return False, "این نام کاربری قبلاً در سیستم ثبت شده است."
+    except (sqlite3.Error, OSError) as exc:
+        return False, f"خطا در ثبت‌نام: {exc}"
 
 
 def get_user_security_question(username):
-    """پرسش امنیتی حساب را می‌دهد؛ اگر کاربر نباشد، None برمی‌گرداند."""
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("SELECT security_question FROM users WHERE username = ?", (username.strip(),))
-    row = cursor.fetchone()
-    conn.close()
-    if row:
-        return row["security_question"]
-    return None
+    """پرسش امنیتی کاربر را برمی‌گرداند."""
+    username = (username or "").strip()
+    if not username:
+        return None
+    with _connection() as conn:
+        row = conn.execute(
+            "SELECT security_question FROM users WHERE username = ? LIMIT 1",
+            (username,),
+        ).fetchone()
+        return row["security_question"] if row else None
 
 
 def reset_user_password(username, security_answer, new_password):
-    """پاسخ امنیتی را می‌سنجد و در صورت درستی، هش رمز را عوض می‌کند."""
-    username = username.strip()
-    security_answer = security_answer.strip().lower()
-    
-    if len(new_password) < 4:
-        return False, "رمز عبور جدید باید حداقل ۴ کاراکتر باشد."
+    """رمز را پس از تطبیق پاسخ امنیتی تغییر می‌دهد."""
+    username = (username or "").strip()
+    security_answer = (security_answer or "").strip().lower()
+    if not username or not security_answer or not new_password:
+        return False, "همه فیلدها را کامل کن."
+    if len(new_password) < 8:
+        return False, "رمز عبور جدید باید حداقل ۸ نویسه داشته باشد."
 
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("SELECT security_answer FROM users WHERE username = ?", (username,))
-    row = cursor.fetchone()
-    if not row:
-        conn.close()
-        return False, "کاربری با این مشخصات یافت نشد."
+    try:
+        with _connection() as conn:
+            row = conn.execute(
+                "SELECT security_answer FROM users WHERE username = ? LIMIT 1",
+                (username,),
+            ).fetchone()
+            if not row:
+                return False, "اطلاعات بازیابی صحیح نیست."
+            stored = (row["security_answer"] or "").strip().lower()
+            if not hmac.compare_digest(stored, security_answer):
+                return False, "اطلاعات بازیابی صحیح نیست."
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE username = ?",
+                (hash_password(new_password), username),
+            )
+            conn.commit()
+        return True, "رمز عبور با موفقیت به‌روزرسانی شد. اکنون وارد شوید."
+    except (sqlite3.Error, OSError) as exc:
+        return False, f"خطا در بازیابی رمز: {exc}"
 
-    stored_answer = row["security_answer"].strip().lower()
-    if stored_answer != security_answer:
-        conn.close()
-        return False, "پاسخ سوال امنیتی نادرست است."
 
-    # پاسخ درست بود؛ رمز تازه را هش می‌کنیم و جای هش قبلی می‌گذاریم.
-    new_hash = hash_password(new_password)
-    cursor.execute("UPDATE users SET password_hash = ? WHERE username = ?", (new_hash, username))
-    conn.commit()  # UPDATE را روی فایل دیتابیس ذخیره کن.
-    conn.close()   # اتصال دیتابیس دیگر لازم نیست.
-    return True, "رمز عبور با موفقیت به‌روزرسانی شد. اکنون وارد شوید."
+# توابع مدیریتی؛ فقط روی جدول‌های موجود کار می‌کنند و هیچ DDL اجرا نمی‌کنند.
+def _table_columns(conn, table):
+    """نام ستون‌های یک جدول موجود را به‌شکل امن می‌خواند."""
+    allowed = {"users", "categories", "products", "orders", "order_items"}
+    if table not in allowed:
+        raise ValueError("نام جدول معتبر نیست.")
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (table,),
+    ).fetchone()
+    if not exists:
+        return set()
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
 
-if __name__ == "__main__":
-    init_db()
-    print("Database initialized successfully.")
 
+def _require_table(conn, table, required):
+    columns = _table_columns(conn, table)
+    if not columns:
+        raise RuntimeError(f"جدول {table} در store.db وجود ندارد.")
+    missing = set(required) - columns
+    if missing:
+        raise RuntimeError(
+            f"ساختار جدول {table} با نسخه برنامه سازگار نیست؛ ستون‌های لازم: "
+            + ", ".join(sorted(missing))
+        )
+    return columns
+
+
+def get_dashboard_stats():
+    """آمار پنل را از جدول‌های موجود می‌خواند."""
+    with _connection() as conn:
+        stats = {}
+        for table, key in (
+            ("products", "products"),
+            ("categories", "categories"),
+            ("orders", "orders"),
+            ("users", "users"),
+        ):
+            if _table_columns(conn, table):
+                stats[key] = conn.execute(
+                    f"SELECT COUNT(*) AS n FROM {table}"
+                ).fetchone()["n"]
+            else:
+                stats[key] = None
+        if _table_columns(conn, "orders") and {"total_price"} <= _table_columns(conn, "orders"):
+            stats["sales"] = conn.execute(
+                "SELECT COALESCE(SUM(total_price), 0) AS n FROM orders"
+            ).fetchone()["n"]
+        else:
+            stats["sales"] = None
+        return stats
+
+
+def list_categories():
+    with _connection() as conn:
+        _require_table(conn, "categories", {"id", "name", "description", "icon"})
+        return [dict(row) for row in conn.execute(
+            "SELECT id, name, description, icon FROM categories ORDER BY name"
+        ).fetchall()]
+
+
+def save_category(name, description="", icon="🛍️", category_id=None):
+    name = (name or "").strip()
+    if not name:
+        return False, "نام دسته‌بندی را وارد کنید."
+    try:
+        with _connection() as conn:
+            _require_table(conn, "categories", {"id", "name", "description", "icon"})
+            if category_id is None:
+                conn.execute(
+                    "INSERT INTO categories(name, description, icon) VALUES (?, ?, ?)",
+                    (name, description.strip(), icon),
+                )
+            else:
+                conn.execute(
+                    "UPDATE categories SET name=?, description=?, icon=? WHERE id=?",
+                    (name, description.strip(), icon, int(category_id)),
+                )
+            conn.commit()
+        return True, "دسته‌بندی ذخیره شد."
+    except sqlite3.IntegrityError:
+        return False, "این نام دسته‌بندی قبلاً ثبت شده است."
+    except (sqlite3.Error, OSError, ValueError, RuntimeError) as exc:
+        return False, str(exc)
+
+
+def delete_category(category_id):
+    try:
+        with _connection() as conn:
+            _require_table(conn, "categories", {"id", "name"})
+            _require_table(conn, "products", {"category_id"})
+            used = conn.execute(
+                "SELECT 1 FROM products WHERE category_id=? LIMIT 1",
+                (int(category_id),),
+            ).fetchone()
+            if used:
+                return False, "این دسته‌بندی محصول دارد؛ ابتدا محصولات آن را منتقل یا حذف کنید."
+            conn.execute("DELETE FROM categories WHERE id=?", (int(category_id),))
+            conn.commit()
+        return True, "دسته‌بندی حذف شد."
+    except (sqlite3.Error, OSError, ValueError, RuntimeError) as exc:
+        return False, str(exc)
+
+
+def list_products(search=""):
+    with _connection() as conn:
+        _require_table(conn, "products", {
+            "id", "category_id", "unique_code", "name", "price", "stock", "description"
+        })
+        _require_table(conn, "categories", {"id", "name"})
+        return [dict(row) for row in conn.execute(
+            """
+            SELECT p.id, p.category_id, p.unique_code, p.name, p.price,
+                   p.stock, p.description, c.name AS category_name
+            FROM products AS p
+            LEFT JOIN categories AS c ON c.id=p.category_id
+            WHERE p.name LIKE ? OR p.unique_code LIKE ?
+            ORDER BY p.id DESC
+            """,
+            (f"%{search.strip()}%", f"%{search.strip()}%"),
+        ).fetchall()]
+
+
+def save_product(category_id, unique_code, name, price, stock, description="", product_id=None):
+    name = (name or "").strip()
+    unique_code = (unique_code or "").strip()
+    try:
+        price, stock, category_id = int(price), int(stock), int(category_id)
+        if not name or not unique_code:
+            return False, "نام و کد محصول الزامی است."
+        if price < 0 or stock < 0:
+            return False, "قیمت و موجودی نمی‌توانند منفی باشند."
+        with _connection() as conn:
+            _require_table(conn, "products", {
+                "id", "category_id", "unique_code", "name", "price", "stock", "description"
+            })
+            if not conn.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+                return False, "دسته‌بندی انتخاب‌شده وجود ندارد."
+            if product_id is None:
+                conn.execute(
+                    """INSERT INTO products
+                       (category_id, unique_code, name, price, stock, description)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (category_id, unique_code, name, price, stock, description.strip()),
+                )
+            else:
+                conn.execute(
+                    """UPDATE products SET category_id=?, unique_code=?, name=?,
+                       price=?, stock=?, description=? WHERE id=?""",
+                    (category_id, unique_code, name, price, stock, description.strip(), int(product_id)),
+                )
+            conn.commit()
+        return True, "محصول ذخیره شد."
+    except sqlite3.IntegrityError:
+        return False, "کد محصول تکراری است."
+    except (sqlite3.Error, OSError, ValueError, RuntimeError) as exc:
+        return False, str(exc)
+
+
+def delete_product(product_id):
+    try:
+        with _connection() as conn:
+            _require_table(conn, "products", {"id"})
+            conn.execute("DELETE FROM products WHERE id=?", (int(product_id),))
+            conn.commit()
+        return True, "محصول حذف شد."
+    except (sqlite3.Error, OSError, ValueError, RuntimeError) as exc:
+        return False, str(exc)
+
+
+def list_orders():
+    with _connection() as conn:
+        _require_table(conn, "orders", {
+            "id", "user_id", "order_code", "total_price", "status", "created_at"
+        })
+        _require_table(conn, "users", {"id", "username", "full_name"})
+        return [dict(row) for row in conn.execute(
+            """SELECT o.id, o.order_code, o.total_price, o.status, o.created_at,
+                      u.username, u.full_name
+               FROM orders o LEFT JOIN users u ON u.id=o.user_id
+               ORDER BY o.id DESC LIMIT 500"""
+        ).fetchall()]
+
+
+def update_order_status(order_id, status):
+    allowed = {"ثبت شده", "در حال پردازش", "ارسال شده", "تکمیل شده", "لغو شده"}
+    if status not in allowed:
+        return False, "وضعیت سفارش معتبر نیست."
+    try:
+        with _connection() as conn:
+            _require_table(conn, "orders", {"id", "status"})
+            conn.execute("UPDATE orders SET status=? WHERE id=?", (status, int(order_id)))
+            conn.commit()
+        return True, "وضعیت سفارش به‌روزرسانی شد."
+    except (sqlite3.Error, OSError, ValueError, RuntimeError) as exc:
+        return False, str(exc)
