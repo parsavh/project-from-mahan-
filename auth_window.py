@@ -34,6 +34,8 @@ _enable_windows_dpi()
 class LuxuryAuthApp:
     """پنجره را می‌سازد و صفحهٔ فعال را مدیریت می‌کند."""
 
+    SELLER_ROLES = frozenset({"admin", "seller"})
+
     COLORS = {
         "page": "#f4f1f3",
         "paper": "#ffffff",
@@ -66,6 +68,14 @@ class LuxuryAuthApp:
         self._build_shell()
         self.show_view("login")
         self.root.bind("<Escape>", self._escape_to_login)
+
+    @classmethod
+    def has_seller_access(cls, user):
+        """فقط مدیر و فروشنده مجاز به دسترسی به بخش فروشنده هستند."""
+        if not user:
+            return False
+        role = str(user.get("role", "")).strip().lower()
+        return role in cls.SELLER_ROLES
 
     def _build_shell(self):
         stage = tk.Frame(self.root, bg=self.COLORS["page"])
@@ -170,13 +180,25 @@ class LuxuryAuthApp:
         builder(self)
 
     def on_login_success(self, user):
-        """پس از ورود موفق، کاربر را در وضعیت برنامه نگه می‌دارد."""
-        self.current_user = user
+        """ورود به بخش فروشنده را به نقش مدیر یا فروشنده محدود می‌کند."""
         from tkinter import messagebox
 
-        role = "مدیر فروشگاه" if user["role"] == "admin" else "کاربر فروشگاه"
+        if not self.has_seller_access(user):
+            self.current_user = None
+            messagebox.showerror(
+                "عدم دسترسی",
+                "حساب شما مجوز ورود به پنل فروشنده را ندارد.\n"
+                "فقط مدیر و فروشنده می‌توانند وارد این بخش شوند.",
+                parent=self.root,
+            )
+            self.show_view("login")
+            return False
+
+        self.current_user = user
+        role = "مدیر فروشگاه" if user["role"].strip().lower() == "admin" else "فروشنده"
         messagebox.showinfo(
             "ورود موفق",
             f"خوش آمدی، {user['full_name']}!\nنقش حساب: {role}",
             parent=self.root,
         )
+        return True
