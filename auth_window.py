@@ -79,6 +79,7 @@ class LuxuryAuthApp:
 
     def _build_shell(self):
         stage = tk.Frame(self.root, bg=self.COLORS["page"])
+        self.stage = stage
         stage.pack(fill="both", expand=True, padx=30, pady=28)
 
         self.card = tk.Frame(
@@ -195,10 +196,18 @@ class LuxuryAuthApp:
             return False
 
         self.current_user = user
-        role = "مدیر فروشگاه" if user["role"].strip().lower() == "admin" else "فروشنده"
-        messagebox.showinfo(
-            "ورود موفق",
-            f"خوش آمدی، {user['full_name']}!\nنقش حساب: {role}",
-            parent=self.root,
-        )
+        self.stage.pack_forget()
+        from screens import seller_dashboard
+        seller_dashboard.build(self, user)
+        self.current_view = "seller_dashboard"
         return True
+
+    def logout(self):
+        """خروج از پنل و بازگشت به فرم ورود."""
+        self.current_user = None
+        dashboard = getattr(self, "dashboard_view", None)
+        if dashboard is not None:
+            dashboard.destroy()
+            self.dashboard_view = None
+        self.stage.pack(fill="both", expand=True, padx=30, pady=28)
+        self.show_view("login")
