@@ -160,7 +160,9 @@ class LuxuryAuthApp:
         )
 
     def _escape_to_login(self, event=None):
-        if self.current_view != "login":
+        if self.current_view == "seller_dashboard":
+            self.logout()
+        elif self.current_view != "login":
             self.show_view("login")
 
     def _clear_form(self):
