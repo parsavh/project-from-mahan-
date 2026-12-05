@@ -78,7 +78,7 @@ def update_password_strength(app):
     length = len(value(app.forgot_new_pass_entry))
     if length == 0:
         level, label, color = 0, "حداقل ۴ نویسه", app.COLORS["muted"]
-    elif length < 12:
+    elif length < 8:
         level, label, color = 1, "ضعیف", "#c94f5b"
     elif length < 8:
         level, label, color = 2, "متوسط", "#bd8741"
